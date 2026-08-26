@@ -1,8 +1,11 @@
 h5py>=3.10
-huggingface-hub>=1.0
+huggingface-hub>=1.0,<2
+jsonargparse[signatures]>=4.27
+lightning==2.6.5
 numpy>=1.26
-peft>=0.20.0
+peft>=0.20.0,<1
 soundfile>=0.12
 speechtokenizer==1.0.1
 tqdm>=4.66
-transformers>=5.0
+torchmetrics>=1.6,<2
+transformers>=5.0,<6

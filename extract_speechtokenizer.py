@@ -33,8 +33,9 @@ import gc
 import hashlib
 import json
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import h5py
 import numpy as np
@@ -42,7 +43,6 @@ import soundfile as sf
 import torch
 from torch.utils.data import Dataset
 from tqdm.auto import tqdm
-
 
 DEFAULT_ROOT = Path("data/PartialSpoof/database")
 MODEL_REPO = "OpenMOSS-Team/SpeechTokenizer"
@@ -304,8 +304,10 @@ def load_speech_tokenizer(
 
 def dataset_signature(dataset: PartialSpoofDataset) -> str:
     digest = hashlib.sha256()
-    for uid, length in zip(dataset.utterance_ids, dataset.label_lengths):
-        digest.update(f"{uid}\t{int(length)}\n".encode("utf-8"))
+    for uid, length in zip(
+        dataset.utterance_ids, dataset.label_lengths, strict=True
+    ):
+        digest.update(f"{uid}\t{int(length)}\n".encode())
     return digest.hexdigest()
 
 
@@ -335,10 +337,9 @@ def create_store(
 
     n_q = int(config["n_q"])
     codebook_size = int(config["codebook_size"])
-    if codebook_size <= np.iinfo(np.int16).max:
-        code_dtype = np.int16
-    else:
-        code_dtype = np.int32
+    code_dtype = (
+        np.int16 if codebook_size <= np.iinfo(np.int16).max else np.int32
+    )
 
     h5 = h5py.File(output_path, "w")
     h5.attrs.update(

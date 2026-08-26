@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "codec-spoof"
+version = "0.2.0"
+description = "LLM-based frame-level PartialSpoof detection from SpeechTokenizer RVQ codes"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "h5py>=3.10",
+  "huggingface-hub>=1.0,<2",
+  "jsonargparse[signatures]>=4.27",
+  "lightning==2.6.5",
+  "numpy>=1.26",
+  "peft>=0.20.0,<1",
+  "torch>=2.6,<2.13",
+  "torchmetrics>=1.6,<2",
+  "transformers>=5.0,<6",
+]
+
+[project.optional-dependencies]
+extract = [
+  "soundfile>=0.12",
+  "speechtokenizer==1.0.1",
+  "torchaudio>=2.6,<2.13",
+]
+dev = [
+  "pytest>=8.3",
+  "ruff>=0.11",
+]
+
+[project.scripts]
+codec-spoof = "codec_spoof.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/codec_spoof"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [".test-deps"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["codec_spoof"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]

@@ -212,8 +212,10 @@ tempCodeRunnerFile.py
 # CodecSpoof datasets, model artifacts, and experiment outputs
 data/
 runs/
+logs/
 checkpoints/
 wandb/
+.test-deps/
 *.h5
 *.pt
 *.pth

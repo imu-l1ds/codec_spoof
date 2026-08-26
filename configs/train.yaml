@@ -1,0 +1,63 @@
+seed_everything: 42
+
+trainer:
+  accelerator: auto
+  devices: 1
+  strategy: auto
+  precision: bf16-mixed
+  max_epochs: 4
+  accumulate_grad_batches: 16
+  gradient_clip_val: 1.0
+  gradient_clip_algorithm: norm
+  deterministic: warn
+  benchmark: false
+  log_every_n_steps: 10
+  num_sanity_val_steps: 0
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        filename: epoch={epoch:02d}-macro_f1={val/macro_f1:.4f}
+        monitor: val/macro_f1
+        mode: max
+        save_top_k: 1
+        save_last: true
+        save_on_exception: true
+        auto_insert_metric_name: false
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: step
+    - class_path: lightning.pytorch.callbacks.TQDMProgressBar
+      init_args:
+        refresh_rate: 10
+  logger:
+    class_path: lightning.pytorch.loggers.CSVLogger
+    init_args:
+      save_dir: logs
+      name: codec_spoof
+
+model:
+  experiment: bidirlm_0_6b_embedding
+  n_codebooks: 8
+  codebook_size: 1024
+  backbone_dtype: bf16
+  tuning: lora
+  lora_r: 32
+  lora_alpha: 64
+  lora_dropout: 0.05
+  gradient_checkpointing: true
+  dropout: 0.1
+  backbone_lr: null
+  head_lr: 0.0005
+  weight_decay: 0.01
+  warmup_ratio: 0.03
+  class_weights: auto
+
+data:
+  data_dir: data/PartialSpoof/database/speechtokenizer_codes
+  batch_size: 1
+  num_workers: 0
+  pin_memory: true
+  persistent_workers: true
+  train_limit: null
+  dev_limit: null
+  eval_limit: null

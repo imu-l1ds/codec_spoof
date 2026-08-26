@@ -1,64 +1,48 @@
-# CodecSpoof
+# CodecSpoof - Lightning 2.6.5
 
-使用 SpeechTokenizer 的 8 层 RVQ 离散码本进行 PartialSpoof 20 ms 帧级伪造定位。
-模型输入为 `[B, T, 8]`，输出为 `[B, T, 2]`，标签约定为 `0=spoof`、`1=bonafide`。
+使用 SpeechTokenizer 的 8 层 RVQ 离散码和预训练语言模型，对 PartialSpoof
+进行 20 ms 帧级伪造定位。标签约定保持为 `0=spoof`、`1=bonafide`。
 
-## 模型结构
+本次重构只替换训练工程层，没有替换检测模型：
 
 - RVQ-1 使用独立语义嵌入。
-- RVQ-2～8 分别嵌入后，通过可学习 softmax 权重求和得到声学嵌入。
-- 每帧依次构造 `[semantic_t, acoustic_t, query_t]` 三个独立 Transformer token。
+- RVQ-2～8 分别嵌入，并通过可学习 softmax 权重形成声学嵌入。
+- 每帧保持 `[semantic_t, acoustic_t, query_t]` 三个独立 Transformer token。
 - 只在 `query_t` 位置输出该帧的二分类结果。
-- 默认使用标准 LoRA：`r=32`、`alpha=64`、`dropout=0.05`、`target_modules=all-linear`。
+- 标准 LoRA 仍为 `r=32`、`alpha=64`、`dropout=0.05`、
+  `target_modules=all-linear`。
 
-可选骨干：
+Lightning 负责设备放置、混合精度、梯度累积、梯度裁剪、日志、分布式指标和
+checkpoint 生命周期。项目固定 `lightning==2.6.5`，不使用 Hydra。
 
-| `--experiment` | 骨干 | 注意力 |
+## 实验骨干
+
+| `model.experiment` | 骨干 | 注意力 |
 |---|---|---|
 | `qwen3_causal` | Qwen3-0.6B-Base | 原生因果 |
 | `qwen3_bidirectional` | Qwen3-0.6B-Base | 双向掩码对照 |
 | `modernbert_large` | ModernBERT-large | 原生双向 |
 | `bidirlm_0_6b_embedding` | BidirLM-0.6B-Embedding | 原生双向 |
 
-## Linux 环境
+`BidirLM-0.6B-Embedding` 的自定义实现固定到已经检查的 revision，并继续使用
+`trust_remote_code=True`。
 
-建议使用 Python 3.10 或更高版本。先根据服务器 CUDA 版本安装匹配的 PyTorch 和 torchaudio，再安装其余依赖：
+## 安装
+
+先根据服务器 CUDA 版本安装匹配的 PyTorch 和 torchaudio，再安装项目：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 
-# 按 https://pytorch.org/get-started/locally/ 选择与CUDA匹配的命令
+# 使用 https://pytorch.org/get-started/locally/ 给出的 CUDA 安装命令
 pip install torch torchaudio
-pip install -r requirements.txt
+pip install -e ".[dev,extract]"
 ```
 
-`BidirLM-0.6B-Embedding` 使用 Hugging Face 自定义模型代码，需要 Transformers 5.x。代码中已经固定经过检查的模型revision，并启用 `trust_remote_code=True`。
+## 数据
 
-## 数据目录
-
-原始 PartialSpoof 应满足：
-
-```text
-/data/PartialSpoof/database/
-├── train/
-│   ├── train.lst
-│   └── con_wav/*.wav
-├── dev/
-│   ├── dev.lst
-│   └── con_wav/*.wav
-├── eval/
-│   ├── eval.lst
-│   └── con_wav/*.wav
-└── segment_labels/
-    ├── train_seglab_0.02.npy
-    ├── dev_seglab_0.02.npy
-    └── eval_seglab_0.02.npy
-```
-
-所有路径均通过 `pathlib` 处理，可使用Linux绝对路径、相对路径或带 `~` 的路径。代码中不包含Windows用户目录。
-
-## 提取全部离散码本
+提取脚本保持独立，可继续生成三个 packed HDF5：
 
 ```bash
 python extract_speechtokenizer.py \
@@ -68,69 +52,74 @@ python extract_speechtokenizer.py \
   --device cuda
 ```
 
-脚本会从 `OpenMOSS-Team/SpeechTokenizer` 下载官方 `speechtokenizer_hubert_avg` 配置和权重。原始音频不会被截断或补齐；若离散码帧数与20 ms标签帧数不同，程序会直接报错。
-
-输出文件：
+训练数据目录应包含：
 
 ```text
-speechtokenizer_codes/
-├── train_speechtokenizer_hubert_avg.h5
-├── dev_speechtokenizer_hubert_avg.h5
-└── eval_speechtokenizer_hubert_avg.h5
+train_speechtokenizer_hubert_avg.h5
+dev_speechtokenizer_hubert_avg.h5
+eval_speechtokenizer_hubert_avg.h5
 ```
 
-HDF5包含 `codes [8,total_frames]`、`labels`、`offsets` 和utterance元数据。已经在其他机器完成提取时，只需把这三个HDF5文件复制到Linux服务器，不需要再次复制原始音频。
+HDF5 按 utterance 懒加载；每个 DataLoader worker 独立持有文件句柄。完整序列不截断，
+batch 内以 `-100` 填充标签，并由 attention mask 排除 padding。
 
-## 训练
+## 训练、测试和预测
 
-以3090 24GB上的BF16 LoRA为例：
+默认配置为 BidirLM + BF16 + LoRA：
 
 ```bash
-python train_partialspoof.py \
-  --experiment bidirlm_0_6b_embedding \
-  --data-dir /data/PartialSpoof/database/speechtokenizer_codes \
-  --output-dir ./runs \
-  --device cuda \
-  --precision bf16 \
-  --tuning lora \
-  --batch-size 1 \
-  --grad-accum-steps 16 \
-  --epochs 4
+codec-spoof fit --config configs/train.yaml \
+  --data.data_dir=/data/PartialSpoof/database/speechtokenizer_codes
 ```
 
-更换 `--experiment` 即可运行其他对照实验。例如：
+切换对照实验只覆盖模型字段：
 
 ```bash
-python train_partialspoof.py \
-  --experiment qwen3_causal \
-  --data-dir /data/PartialSpoof/database/speechtokenizer_codes \
-  --precision bf16 --tuning lora \
-  --batch-size 1 --grad-accum-steps 16
+codec-spoof fit --config configs/train.yaml \
+  --model.experiment=qwen3_causal \
+  --data.data_dir=/data/PartialSpoof/database/speechtokenizer_codes
 ```
 
-默认不截断任何序列。`batch-size=1` 时没有padding；更大的batch只在batch内部补齐，padding位置通过attention mask和`ignore_index=-100`排除。梯度检查点默认开启。
-
-训练结果保存在：
-
-```text
-runs/<experiment>/
-├── config.json
-├── metrics.jsonl
-├── best.pt
-└── eval_metrics.json
-```
-
-`best.pt`只保存可训练参数（LoRA、音频嵌入和分类模块），不会重复保存冻结的完整基础模型。
-
-## 常用选项
+使用最佳 checkpoint 测试或预测：
 
 ```bash
-python train_partialspoof.py --help
-python extract_speechtokenizer.py --help
+codec-spoof test --config configs/train.yaml \
+  --ckpt_path=/path/to/logs/codec_spoof/version_0/checkpoints/model.ckpt \
+  --data.data_dir=/data/PartialSpoof/database/speechtokenizer_codes
+
+codec-spoof predict --config configs/train.yaml \
+  --ckpt_path=/path/to/logs/codec_spoof/version_0/checkpoints/model.ckpt \
+  --data.data_dir=/data/PartialSpoof/database/speechtokenizer_codes
 ```
 
-- `--skip-eval`：只训练并在dev上选模。
-- `--train-limit/--dev-limit/--eval-limit`：少量数据冒烟测试。
-- `--num-workers`：Linux上可以从2或4开始测试；HDF5由每个worker延迟打开。
-- `--class-weights none`：关闭自动帧类别权重。
-- `--no-gradient-checkpointing`：用更多显存换取一定速度。
+独立启动的 `test`/`predict` 进程必须传入具体 checkpoint 路径；`best` 只在持有
+当前训练进程 `ModelCheckpoint` 状态的 Trainer 中有定义。
+
+Windows 本机数据可通过同一参数传入，例如：
+
+```powershell
+codec-spoof fit --config configs/train.yaml `
+  --data.data_dir='C:\Users\l1ds\datasets\PartialSpoof\database\speechtokenizer_codes'
+```
+
+`trainer.accumulate_grad_batches=16` 对应旧脚本的梯度累积。余弦调度器使用
+Lightning 计算的真实 optimizer step 数，因此会正确考虑设备数、batch 数和梯度累积。
+
+## Checkpoint 约定
+
+LoRA 和 frozen 模式的 Lightning checkpoint 只保存可训练参数、任务层和类别权重；
+冻结的基础 LLM 会根据模型 ID/revision 从 Hugging Face 重新构建。这样保留了旧项目
+“不复制整套 0.6B 基础模型”的行为。`full` 模式则保存完整模型状态。
+
+监控指标统一为 `val/macro_f1`。CSV 日志、解析后的配置和 checkpoint 位于 `logs/`。
+
+## 验证
+
+```bash
+python .agents/skills/lightning-2-6-engineer/scripts/audit_lightning_project.py .
+ruff check .
+pytest
+```
+
+仓库内的 `$lightning-2-6-engineer` Skill 用于继续生成、审计和维护 Lightning
+2.6.5 代码。

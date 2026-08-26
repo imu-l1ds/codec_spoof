@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lightning 2.6 Engineer"
+  short_description: "Build and refactor reliable Lightning 2.6.5 projects"
+  default_prompt: "Use $lightning-2-6-engineer to build or refactor this Lightning 2.6.5 project and verify it."
