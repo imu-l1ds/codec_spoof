@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import torch
 from lightning.pytorch.cli import LightningCLI
 
 from .data import PartialSpoofDataModule
@@ -9,6 +10,7 @@ from .module import PartialSpoofModule
 
 
 def main(args: Sequence[str] | None = None) -> None:
+    torch.set_float32_matmul_precision("high")
     LightningCLI(
         PartialSpoofModule,
         PartialSpoofDataModule,
