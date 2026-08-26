@@ -192,6 +192,7 @@ class PartialSpoofDataModule(pl.LightningDataModule):
         train_limit: int | None = None,
         dev_limit: int | None = None,
         eval_limit: int | None = None,
+        test_split: Literal["train", "dev", "eval"] = "eval",
     ) -> None:
         super().__init__()
         if batch_size <= 0 or num_workers < 0:
@@ -225,8 +226,14 @@ class PartialSpoofDataModule(pl.LightningDataModule):
                 self.split_path("dev"), self.hparams.dev_limit
             )
         if stage in (None, "test"):
+            test_split = self.hparams.test_split
+            test_limit = {
+                "train": self.hparams.train_limit,
+                "dev": self.hparams.dev_limit,
+                "eval": self.hparams.eval_limit,
+            }[test_split]
             self.test_dataset = self.test_dataset or SpeechTokenH5Dataset(
-                self.split_path("eval"), self.hparams.eval_limit
+                self.split_path(test_split), test_limit
             )
         if stage in (None, "predict"):
             self.predict_dataset = self.predict_dataset or SpeechTokenH5Dataset(
