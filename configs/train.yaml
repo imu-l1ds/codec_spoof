@@ -6,9 +6,7 @@ trainer:
   strategy: auto
   precision: bf16-mixed
   max_epochs: 4
-  accumulate_grad_batches: 16
-  gradient_clip_val: 1.0
-  gradient_clip_algorithm: norm
+  accumulate_grad_batches: 32
   deterministic: warn
   benchmark: false
   log_every_n_steps: 10
@@ -16,10 +14,10 @@ trainer:
   callbacks:
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args:
-        filename: epoch={epoch:02d}-macro_f1={val/macro_f1:.4f}
-        monitor: val/macro_f1
-        mode: max
-        save_top_k: 1
+        filename: epoch={epoch:02d}-eer={val/eer:.4f}
+        monitor: val/eer
+        mode: min
+        save_top_k: 3
         save_last: true
         save_on_exception: true
         auto_insert_metric_name: false
@@ -53,9 +51,9 @@ model:
   class_weights: auto
 
 data:
-  data_dir: data/PartialSpoof/database/speechtokenizer_codes
-  batch_size: 1
-  num_workers: 0
+  data_dir: /root/PartialSpoof/speechtokenizer_codes
+  batch_size: 2
+  num_workers: 8
   pin_memory: true
   persistent_workers: true
   train_limit: null
