@@ -1,0 +1,8 @@
+h5py>=3.10
+huggingface-hub>=1.0
+numpy>=1.26
+peft>=0.20.0
+soundfile>=0.12
+speechtokenizer==1.0.1
+tqdm>=4.66
+transformers>=5.0

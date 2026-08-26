@@ -209,6 +209,16 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# CodecSpoof datasets, model artifacts, and experiment outputs
+data/
+runs/
+checkpoints/
+wandb/
+*.h5
+*.pt
+*.pth
+*.ckpt
+
 # Marimo
 marimo/_static/
 marimo/_lsp/
