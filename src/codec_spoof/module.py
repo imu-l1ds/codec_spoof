@@ -16,6 +16,7 @@ from torchmetrics.classification import (
     BinaryRecall,
     MulticlassF1Score,
 )
+from torchmetrics.metric import Metric
 
 from .constants import DEFAULT_PROMPT
 from .models import AudioCodeFrameClassifier, build_model
@@ -29,6 +30,7 @@ METRIC_NAMES = {
         "spoof_f1": "train/spoof_f1",
         "bonafide_f1": "train/bonafide_f1",
         "macro_f1": "train/macro_f1",
+        "eer": "train/eer",
     },
     "val": {
         "loss": "val/loss",
@@ -38,6 +40,7 @@ METRIC_NAMES = {
         "spoof_f1": "val/spoof_f1",
         "bonafide_f1": "val/bonafide_f1",
         "macro_f1": "val/macro_f1",
+        "eer": "val/eer",
     },
     "test": {
         "loss": "test/loss",
@@ -47,8 +50,75 @@ METRIC_NAMES = {
         "spoof_f1": "test/spoof_f1",
         "bonafide_f1": "test/bonafide_f1",
         "macro_f1": "test/macro_f1",
+        "eer": "test/eer",
     },
 }
+
+
+class BinaryEER(Metric):
+    """Equal Error Rate (EER) for binary classification frame scores.
+
+    The metric accumulates spoof scores and bonafide scores across an epoch and
+    computes EER = the threshold at which the false acceptance rate (FAR) of
+    bonafide frames equals the false rejection rate (FRR) of spoof frames.
+    Positive class is treated as ``pos_label=0`` (spoof) and the decision rule
+    is ``predict = score >= threshold`` so that higher scores indicate spoof.
+    """
+
+    is_differentiable = False
+    higher_is_better = False
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.add_state("spoof_scores", default=[], dist_reduce_fx="cat")
+        self.add_state("bonafide_scores", default=[], dist_reduce_fx="cat")
+
+    def update(self, scores: torch.Tensor, targets: torch.Tensor) -> None:
+        scores = scores.detach().flatten().float()
+        targets = targets.detach().flatten().long()
+        if scores.shape != targets.shape:
+            raise ValueError(
+                f"scores and targets must align, got {scores.shape} vs {targets.shape}"
+            )
+        spoof_mask = targets == 0
+        bonafide_mask = targets == 1
+        if spoof_mask.any():
+            self.spoof_scores.append(scores[spoof_mask].cpu())
+        if bonafide_mask.any():
+            self.bonafide_scores.append(scores[bonafide_mask].cpu())
+
+    def compute(self) -> torch.Tensor:
+        if not self.spoof_scores or not self.bonafide_scores:
+            return torch.tensor(float("nan"))
+        spoof_scores = torch.cat(self.spoof_scores).cpu().to(torch.float32)
+        bonafide_scores = torch.cat(self.bonafide_scores).cpu().to(torch.float32)
+        if spoof_scores.numel() == 0 or bonafide_scores.numel() == 0:
+            return torch.tensor(float("nan"))
+        unique_scores = torch.sort(
+            torch.unique(torch.cat((spoof_scores, bonafide_scores)))
+        ).values
+        if unique_scores.numel() < 2:
+            return torch.tensor(float("nan"))
+        thresholds = (unique_scores[:-1] + unique_scores[1:]) / 2
+        # searchsorted on a sorted 1-D score array is O(N + M log N) in total
+        # and avoids the O(N x M) dense comparison matrix that previously
+        # exhausted GPU memory on the dev split (~1.7e5 frames x ~1e5 thresholds).
+        spoof_sorted, _ = torch.sort(spoof_scores)
+        bonafide_sorted, _ = torch.sort(bonafide_scores)
+        n_spoof = spoof_sorted.numel()
+        n_bonafide = bonafide_sorted.numel()
+        # Index of the first sample with score >= threshold.
+        spoof_accepted_count = n_spoof - torch.searchsorted(
+            spoof_sorted, thresholds, right=True
+        )
+        bonafide_accepted_count = n_bonafide - torch.searchsorted(
+            bonafide_sorted, thresholds, right=True
+        )
+        far = bonafide_accepted_count.to(torch.float32) / float(n_bonafide)
+        frr = 1.0 - spoof_accepted_count.to(torch.float32) / float(n_spoof)
+        index = int(torch.argmin((far - frr).abs()).item())
+        eer = 0.5 * (far[index] + frr[index])
+        return eer
 
 
 def make_adamw_parameter_groups(
@@ -153,6 +223,7 @@ class PartialSpoofModule(pl.LightningModule):
                 f"{stage}_macro_f1",
                 MulticlassF1Score(num_classes=2, average="macro"),
             )
+            setattr(self, f"{stage}_eer", BinaryEER())
 
     def forward(
         self,
@@ -232,6 +303,7 @@ class PartialSpoofModule(pl.LightningModule):
         spoof_f1: BinaryF1Score = getattr(self, f"{stage}_spoof_f1")
         bonafide_f1: BinaryF1Score = getattr(self, f"{stage}_bonafide_f1")
         macro_f1: MulticlassF1Score = getattr(self, f"{stage}_macro_f1")
+        eer: BinaryEER = getattr(self, f"{stage}_eer")
         loss_metric.update(loss.detach(), weight=valid_labels.numel())
         accuracy.update(spoof_probability, spoof_target)
         spoof_precision.update(spoof_probability, spoof_target)
@@ -239,6 +311,7 @@ class PartialSpoofModule(pl.LightningModule):
         spoof_f1.update(spoof_probability, spoof_target)
         bonafide_f1.update(bonafide_probability, bonafide_target)
         macro_f1.update(valid_logits, valid_labels)
+        eer.update(spoof_probability, spoof_target.long())
 
         names = METRIC_NAMES[stage]
         self.log(names["loss"], loss_metric, on_step=False, on_epoch=True)
@@ -252,6 +325,13 @@ class PartialSpoofModule(pl.LightningModule):
         self.log(
             names["macro_f1"],
             macro_f1,
+            on_step=False,
+            on_epoch=True,
+            prog_bar=stage != "train",
+        )
+        self.log(
+            names["eer"],
+            eer,
             on_step=False,
             on_epoch=True,
             prog_bar=stage != "train",
